@@ -128,7 +128,7 @@ jobs:
   linux_vulkan:
     name: Linux x86_64 Vulkan GPU executable
     needs: [test, model]
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6, Node 24
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8, Node 24
@@ -294,7 +294,7 @@ jobs:
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6, Node 24
         with:
           name: release-v${{ needs.test.outputs.version }}-windows-${{ matrix.arch }}
-          path: dist/transcripter-windows-${{ matrix.arch }}.exe
+          path: dist/transcripter-v${{ needs.test.outputs.version }}-windows-${{ matrix.arch }}.exe
           if-no-files-found: error
       - name: Smoke-test Windows executable
         shell: pwsh
@@ -338,11 +338,14 @@ jobs:
           TRANSCRIPTER_WHISPER_MODEL: ${{ github.workspace }}/model/${{ env.WHISPER_MODEL_NAME }}
           GGML_NATIVE: "OFF"
           WHISPER_DONT_GENERATE_BINDINGS: "1"
-        run: >-
-          cargo build --release --locked
-          --target "${{ matrix.target }}"
-          --features gui,bundled-media-tools,bundled-transcription,gpu-metal
-          --bin transcripter
+        run: |
+          clang_resource=$(xcrun clang --print-resource-dir)
+          test -f "$clang_resource/lib/darwin/libclang_rt.osx.a"
+          export RUSTFLAGS="-C link-arg=$clang_resource/lib/darwin/libclang_rt.osx.a"
+          cargo build --release --locked \
+            --target "${{ matrix.target }}" \
+            --features gui,bundled-media-tools,bundled-transcription,gpu-metal \
+            --bin transcripter
       - name: Package macOS application
         env:
           RELEASE_VERSION: ${{ github.ref_name }}

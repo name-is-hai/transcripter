@@ -1,6 +1,6 @@
 [package]
 name = "transcripter"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 description = "Inspect, extract, generate, and add subtitle tracks in video files"
 authors = ["Vu Dao Ngoc Hai"]

@@ -19,13 +19,13 @@ Tagged releases contain one downloadable application package per platform:
 
 | Platform | Release file | Usage |
 | --- | --- | --- |
-| Linux x86_64 CPU | `transcripter-v0.3.0-linux-x86_64.run` | `chmod +x FILE && ./FILE` |
-| Linux x86_64 Vulkan GPU | `transcripter-v0.3.0-linux-x86_64-vulkan.run` | Requires a Vulkan-capable graphics driver |
-| Linux ARM64 CPU | `transcripter-v0.3.0-linux-arm64.run` | `chmod +x FILE && ./FILE` |
-| Windows x86_64 | `transcripter-v0.3.0-windows-x86_64.exe` | Open it normally or use it from PowerShell |
-| Windows ARM64 | `transcripter-v0.3.0-windows-arm64.exe` | Open it normally or use it from PowerShell |
-| macOS Intel | `transcripter-v0.3.0-macos-x86_64.tar.gz` | Metal GPU with automatic CPU fallback |
-| macOS Apple Silicon | `transcripter-v0.3.0-macos-arm64.tar.gz` | Metal GPU with automatic CPU fallback |
+| Linux x86_64 CPU | `transcripter-v0.3.1-linux-x86_64.run` | `chmod +x FILE && ./FILE` |
+| Linux x86_64 Vulkan GPU | `transcripter-v0.3.1-linux-x86_64-vulkan.run` | Requires a Vulkan-capable graphics driver |
+| Linux ARM64 CPU | `transcripter-v0.3.1-linux-arm64.run` | `chmod +x FILE && ./FILE` |
+| Windows x86_64 | `transcripter-v0.3.1-windows-x86_64.exe` | Open it normally or use it from PowerShell |
+| Windows ARM64 | `transcripter-v0.3.1-windows-arm64.exe` | Open it normally or use it from PowerShell |
+| macOS Intel | `transcripter-v0.3.1-macos-x86_64.tar.gz` | Metal GPU with automatic CPU fallback |
+| macOS Apple Silicon | `transcripter-v0.3.1-macos-arm64.tar.gz` | Metal GPU with automatic CPU fallback |
 
 Every release filename includes the Cargo package version. The executable also reports it through `--version` and `info`.
 
