@@ -166,16 +166,16 @@ jobs:
             msvc_arch: amd64
             c_compiler: cl
             cxx_compiler: cl
-            c_flags: ""
-            cxx_flags: /EHsc
+            c_flags: /MT
+            cxx_flags: /MT /EHsc
           - runner: windows-11-arm
             target: aarch64-pc-windows-msvc
             arch: arm64
             msvc_arch: arm64
             c_compiler: clang-cl
             cxx_compiler: clang-cl
-            c_flags: --target=aarch64-pc-windows-msvc
-            cxx_flags: --target=aarch64-pc-windows-msvc /EHsc
+            c_flags: --target=aarch64-pc-windows-msvc /MT
+            cxx_flags: --target=aarch64-pc-windows-msvc /MT /EHsc
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6, Node 24
@@ -201,6 +201,7 @@ jobs:
           CMAKE_CXX_COMPILER: ${{ matrix.cxx_compiler }}
           CMAKE_CXX_FLAGS: ${{ matrix.cxx_flags }}
           CMAKE_GENERATOR: Ninja
+          CMAKE_POLICY_DEFAULT_CMP0091: NEW
           CMAKE_MSVC_RUNTIME_LIBRARY: MultiThreaded
           TRANSCRIPTER_FFMPEG_BIN: ${{ github.workspace }}\helper\ffmpeg.exe
           TRANSCRIPTER_FFPROBE_BIN: ${{ github.workspace }}\helper\ffprobe.exe
