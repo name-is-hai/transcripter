@@ -97,6 +97,12 @@ fn cli_inspects_extracts_and_adds_without_touching_source() {
     let (directory, video, external) = make_fixture();
     let source_before = fs::read(&video).unwrap();
 
+    let info = run(transcripter(directory.path()).arg("info"));
+    assert!(info.status.success());
+    let info_text = String::from_utf8(info.stdout).unwrap();
+    assert!(info_text.contains(concat!("Transcripter ", env!("CARGO_PKG_VERSION"))));
+    assert!(info_text.contains("Acceleration:"));
+
     let licenses = run(transcripter(directory.path()).arg("licenses"));
     assert!(licenses.status.success());
     let license_text = String::from_utf8(licenses.stdout).unwrap();
@@ -178,5 +184,38 @@ fn cli_inspects_extracts_and_adds_without_touching_source() {
     assert!(!refused.status.success());
     assert!(String::from_utf8_lossy(&refused.stderr).contains("refusing to replace"));
     assert_eq!(fs::read(&output_video).unwrap(), completed_before);
+
+    let mp4 = directory.path().join("other-input.mp4");
+    let mp4_status = Command::new("ffmpeg")
+        .args(["-v", "error", "-y"])
+        .arg("-i")
+        .arg(&video)
+        .arg("-i")
+        .arg(&external)
+        .args(["-map", "0:v:0", "-map", "0:a:0", "-map", "1:s:0"])
+        .args(["-c:v", "mpeg4", "-c:a", "aac", "-c:s", "mov_text"])
+        .args(["-metadata:s:s:0", "language=eng"])
+        .args(["-metadata:s:s:0", "title=English"])
+        .arg(&mp4)
+        .status()
+        .expect("ffmpeg should create MP4 fixture");
+    assert!(mp4_status.success());
+    let mp4_output = directory.path().join("mp4-subtitles");
+    let mp4_extract = run(transcripter(directory.path())
+        .arg("extract")
+        .arg(&mp4)
+        .args(["--language", "English", "--output-dir"])
+        .arg(&mp4_output));
+    assert!(
+        mp4_extract.status.success(),
+        "{}",
+        String::from_utf8_lossy(&mp4_extract.stderr)
+    );
+    assert!(
+        fs::read_to_string(mp4_output.join("other-input.en.srt"))
+            .unwrap()
+            .contains("Added subtitle")
+    );
+
     assert_eq!(fs::read(&video).unwrap(), source_before);
 }

@@ -1,8 +1,8 @@
 [package]
 name = "transcripter"
-version = "0.2.4"
+version = "0.3.0"
 edition = "2024"
-description = "Inspect, extract, and add subtitle tracks in MKV files"
+description = "Inspect, extract, generate, and add subtitle tracks in video files"
 authors = ["Vu Dao Ngoc Hai"]
 license = "MIT"
 
@@ -12,6 +12,8 @@ bundled-media-tools = ["dep:sha2"]
 bundled-transcription = ["transcription"]
 gui-core = ["dep:gpui"]
 gui = ["gui-core", "gpui/wayland", "gpui/windows-manifest", "gpui/x11", "transcription"]
+gpu-metal = ["transcription", "whisper-rs/metal"]
+gpu-vulkan = ["transcription", "whisper-rs/vulkan"]
 transcription = ["dep:whisper-rs"]
 
 [dependencies]

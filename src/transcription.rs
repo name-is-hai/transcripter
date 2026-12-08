@@ -28,9 +28,29 @@ const MODEL_BYTES: &[u8] = include_bytes!(env!("TRANSCRIPTER_EMBEDDED_WHISPER_MO
 
 #[cfg(feature = "transcription")]
 static WHISPER_CONTEXT: OnceLock<std::result::Result<WhisperContext, String>> = OnceLock::new();
+#[cfg(feature = "transcription")]
+static ACTIVE_BACKEND: OnceLock<&'static str> = OnceLock::new();
 
 pub fn is_available() -> bool {
     cfg!(feature = "transcription")
+}
+
+pub fn acceleration_label() -> &'static str {
+    if cfg!(feature = "gpu-metal") {
+        "Metal GPU with CPU fallback"
+    } else if cfg!(feature = "gpu-vulkan") {
+        "Vulkan GPU with CPU fallback"
+    } else {
+        "CPU"
+    }
+}
+
+#[cfg(feature = "transcription")]
+fn active_acceleration_label() -> &'static str {
+    ACTIVE_BACKEND
+        .get()
+        .copied()
+        .unwrap_or_else(acceleration_label)
 }
 
 #[cfg(not(feature = "transcription"))]
@@ -71,10 +91,7 @@ pub fn transcribe_video(input: &Path, destination: &Path) -> Result<usize> {
     let mut pcm_guard = TemporaryFile::new(pcm_path.clone());
     let mut srt_guard = TemporaryFile::new(srt_path.clone());
 
-    eprintln!(
-        "Transcribing {} with the offline Base English model. This can take several minutes…",
-        input.display()
-    );
+    eprintln!("Preparing audio from {}…", input.display());
     decode_audio(input, &pcm_path)?;
     let audio = read_pcm(&pcm_path)?;
     if audio.is_empty() {
@@ -85,6 +102,10 @@ pub fn transcribe_video(input: &Path, destination: &Path) -> Result<usize> {
     }
 
     let context = whisper_context()?;
+    eprintln!(
+        "Transcribing with {}. This can take several minutes…",
+        active_acceleration_label()
+    );
     let mut state = context
         .create_state()
         .context("could not create Whisper transcription state")?;
@@ -160,8 +181,39 @@ fn whisper_context() -> Result<&'static WhisperContext> {
 #[cfg(feature = "transcription")]
 fn load_whisper_context() -> Result<WhisperContext> {
     whisper_rs::install_logging_hooks();
+    let gpu_enabled = cfg!(any(feature = "gpu-metal", feature = "gpu-vulkan"));
     let parameters = WhisperContextParameters::default();
 
+    match initialize_whisper_context(parameters) {
+        Ok(context) => {
+            let active = if cfg!(feature = "gpu-metal") {
+                "Metal GPU"
+            } else if cfg!(feature = "gpu-vulkan") {
+                "Vulkan GPU"
+            } else {
+                "CPU"
+            };
+            let _ = ACTIVE_BACKEND.set(active);
+            Ok(context)
+        }
+        Err(gpu_error) if gpu_enabled => {
+            eprintln!(
+                "{} initialization failed; falling back to CPU: {gpu_error}",
+                acceleration_label()
+            );
+            let mut cpu_parameters = WhisperContextParameters::default();
+            cpu_parameters.use_gpu(false);
+            let context = initialize_whisper_context(cpu_parameters)
+                .context("GPU and CPU model initialization both failed")?;
+            let _ = ACTIVE_BACKEND.set("CPU fallback");
+            Ok(context)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(feature = "transcription")]
+fn initialize_whisper_context(parameters: WhisperContextParameters<'_>) -> Result<WhisperContext> {
     #[cfg(feature = "bundled-transcription")]
     {
         return WhisperContext::new_from_buffer_with_params(MODEL_BYTES, parameters)

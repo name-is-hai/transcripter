@@ -13,14 +13,14 @@ pub struct Cli {
 pub enum Command {
     /// List every embedded subtitle track.
     Inspect {
-        /// MKV files to inspect.
+        /// Video files to inspect.
         #[arg(required = true, value_name = "VIDEO")]
         videos: Vec<PathBuf>,
     },
 
     /// Extract an embedded subtitle track to an SRT file.
     Extract {
-        /// MKV files from which to extract subtitles.
+        /// Video files from which to extract subtitles.
         #[arg(required = true, value_name = "VIDEO")]
         videos: Vec<PathBuf>,
 
@@ -35,7 +35,7 @@ pub enum Command {
 
     /// Generate English subtitles from audio and add them to new MKV files.
     Generate {
-        /// MKV files to transcribe.
+        /// Video files to transcribe.
         #[arg(required = true, value_name = "VIDEO")]
         videos: Vec<PathBuf>,
 
@@ -46,7 +46,7 @@ pub enum Command {
 
     /// Add an external SRT as a selectable track in a new MKV.
     Add {
-        /// Source MKV file.
+        /// Source video file.
         #[arg(value_name = "VIDEO")]
         video: PathBuf,
 
@@ -66,6 +66,9 @@ pub enum Command {
         #[arg(short, long, default_value = "English")]
         title: String,
     },
+
+    /// Print version, model, and acceleration information.
+    Info,
 
     /// Print licenses and source information for bundled components.
     Licenses,

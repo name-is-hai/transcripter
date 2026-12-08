@@ -22,6 +22,10 @@ Linux `.run` packages also carry `libstdc++.so.6` and `libgcc_s.so.1` so users d
 - GPL-3.0 text: [`licenses/GPL-3.0.txt`](licenses/GPL-3.0.txt)
 - GCC Runtime Library Exception: [`licenses/GCC-RUNTIME-LIBRARY-EXCEPTION.txt`](licenses/GCC-RUNTIME-LIBRARY-EXCEPTION.txt)
 
+The optional Linux Vulkan GPU package also carries the Khronos Vulkan loader under Apache-2.0; graphics drivers remain supplied by the operating system.
+
+- Vulkan loader license: [`licenses/VULKAN-LOADER-APACHE-2.0.txt`](licenses/VULKAN-LOADER-APACHE-2.0.txt)
+
 ## FFmpeg 8.0.1
 
 Transcripter release executables contain separate `ffmpeg` and `ffprobe` helper programs from the [FFmpeg project](https://ffmpeg.org/). They are built without GPL or nonfree components and are used under LGPL-2.1-or-later.

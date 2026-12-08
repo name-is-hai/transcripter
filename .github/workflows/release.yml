@@ -21,6 +21,8 @@ jobs:
   test:
     name: Test core and CLI
     runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.package-version.outputs.version }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6, Node 24
       - name: Install test media tools
@@ -29,12 +31,15 @@ jobs:
           sudo apt-get install --yes ffmpeg
       - name: Check formatting
         run: cargo fmt --all -- --check
-      - name: Verify release tag matches Cargo version
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Read package version
+        id: package-version
         run: |
           version=$(cargo metadata --no-deps --format-version 1 \
             | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')
-          test "$GITHUB_REF_NAME" = "v$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Verify release tag matches Cargo version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: test "$GITHUB_REF_NAME" = "v${{ steps.package-version.outputs.version }}"
       - name: Run tests
         run: cargo test --locked --lib --test cli
 
@@ -104,6 +109,7 @@ jobs:
           TRANSCRIPTER_FFMPEG_BIN: ${{ runner.temp }}/ffmpeg/bin/ffmpeg
           TRANSCRIPTER_FFPROBE_BIN: ${{ runner.temp }}/ffmpeg/bin/ffprobe
           TRANSCRIPTER_WHISPER_MODEL: ${{ github.workspace }}/model/${{ env.WHISPER_MODEL_NAME }}
+          GGML_NATIVE: "OFF"
           WHISPER_DONT_GENERATE_BINDINGS: "1"
         run: cargo build --release --locked --features gui,bundled-media-tools,bundled-transcription --bin transcripter
       - name: Package one-file Linux executable
@@ -111,12 +117,62 @@ jobs:
           chmod +x scripts/package-linux.sh
           scripts/package-linux.sh \
             target/release/transcripter \
-            "dist/transcripter-linux-${{ matrix.arch }}.run"
-          "dist/transcripter-linux-${{ matrix.arch }}.run" --version
+            "dist/transcripter-v${{ needs.test.outputs.version }}-linux-${{ matrix.arch }}.run"
+          "dist/transcripter-v${{ needs.test.outputs.version }}-linux-${{ matrix.arch }}.run" --version
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6, Node 24
         with:
-          name: release-linux-${{ matrix.arch }}
-          path: dist/transcripter-linux-${{ matrix.arch }}.run
+          name: release-v${{ needs.test.outputs.version }}-linux-${{ matrix.arch }}
+          path: dist/transcripter-v${{ needs.test.outputs.version }}-linux-${{ matrix.arch }}.run
+          if-no-files-found: error
+
+  linux_vulkan:
+    name: Linux x86_64 Vulkan GPU executable
+    needs: [test, model]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6, Node 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8, Node 24
+        with:
+          name: build-whisper-model
+          path: model
+      - name: Install native and Vulkan build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes \
+            build-essential \
+            cmake \
+            curl \
+            glslc \
+            libfontconfig1-dev \
+            libfreetype6-dev \
+            libvulkan-dev \
+            libwayland-dev \
+            libxcb1-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            pkg-config \
+            xz-utils
+      - name: Build minimal LGPL FFmpeg helpers
+        run: scripts/build-ffmpeg.sh "$RUNNER_TEMP/ffmpeg"
+      - name: Build Vulkan GPU executable
+        env:
+          GGML_NATIVE: "OFF"
+          TRANSCRIPTER_FFMPEG_BIN: ${{ runner.temp }}/ffmpeg/bin/ffmpeg
+          TRANSCRIPTER_FFPROBE_BIN: ${{ runner.temp }}/ffmpeg/bin/ffprobe
+          TRANSCRIPTER_WHISPER_MODEL: ${{ github.workspace }}/model/${{ env.WHISPER_MODEL_NAME }}
+          WHISPER_DONT_GENERATE_BINDINGS: "1"
+        run: cargo build --release --locked --features gui,bundled-media-tools,bundled-transcription,gpu-vulkan --bin transcripter
+      - name: Package one-file Vulkan executable
+        run: |
+          chmod +x scripts/package-linux.sh
+          scripts/package-linux.sh \
+            target/release/transcripter \
+            "dist/transcripter-v${{ needs.test.outputs.version }}-linux-x86_64-vulkan.run"
+          "dist/transcripter-v${{ needs.test.outputs.version }}-linux-x86_64-vulkan.run" --version
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6, Node 24
+        with:
+          name: release-v${{ needs.test.outputs.version }}-linux-x86_64-vulkan
+          path: dist/transcripter-v${{ needs.test.outputs.version }}-linux-x86_64-vulkan.run
           if-no-files-found: error
 
   windows_ffmpeg:
@@ -206,6 +262,7 @@ jobs:
           TRANSCRIPTER_FFMPEG_BIN: ${{ github.workspace }}\helper\ffmpeg.exe
           TRANSCRIPTER_FFPROBE_BIN: ${{ github.workspace }}\helper\ffprobe.exe
           TRANSCRIPTER_WHISPER_MODEL: ${{ github.workspace }}\model\${{ env.WHISPER_MODEL_NAME }}
+          GGML_NATIVE: "OFF"
           RUSTFLAGS: -C target-feature=+crt-static
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -232,17 +289,17 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item "target\${{ matrix.target }}\release\transcripter.exe" "dist\transcripter-windows-${{ matrix.arch }}.exe"
-          Get-Item "dist\transcripter-windows-${{ matrix.arch }}.exe"
+          Copy-Item "target\${{ matrix.target }}\release\transcripter.exe" "dist\transcripter-v${{ needs.test.outputs.version }}-windows-${{ matrix.arch }}.exe"
+          Get-Item "dist\transcripter-v${{ needs.test.outputs.version }}-windows-${{ matrix.arch }}.exe"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6, Node 24
         with:
-          name: release-windows-${{ matrix.arch }}
+          name: release-v${{ needs.test.outputs.version }}-windows-${{ matrix.arch }}
           path: dist/transcripter-windows-${{ matrix.arch }}.exe
           if-no-files-found: error
       - name: Smoke-test Windows executable
         shell: pwsh
         run: |
-          $executable = (Resolve-Path "dist\transcripter-windows-${{ matrix.arch }}.exe").Path
+          $executable = (Resolve-Path "dist\transcripter-v${{ needs.test.outputs.version }}-windows-${{ matrix.arch }}.exe").Path
           $process = Start-Process -FilePath $executable -ArgumentList "--version" -NoNewWindow -Wait -PassThru
           if ($process.ExitCode -ne 0) {
             throw "Windows executable exited with code $($process.ExitCode)"
@@ -279,11 +336,12 @@ jobs:
           TRANSCRIPTER_FFMPEG_BIN: ${{ runner.temp }}/ffmpeg/bin/ffmpeg
           TRANSCRIPTER_FFPROBE_BIN: ${{ runner.temp }}/ffmpeg/bin/ffprobe
           TRANSCRIPTER_WHISPER_MODEL: ${{ github.workspace }}/model/${{ env.WHISPER_MODEL_NAME }}
+          GGML_NATIVE: "OFF"
           WHISPER_DONT_GENERATE_BINDINGS: "1"
         run: >-
           cargo build --release --locked
           --target "${{ matrix.target }}"
-          --features gui,bundled-media-tools,bundled-transcription
+          --features gui,bundled-media-tools,bundled-transcription,gpu-metal
           --bin transcripter
       - name: Package macOS application
         env:
@@ -293,19 +351,21 @@ jobs:
           scripts/package-macos.sh \
             "target/${{ matrix.target }}/release/transcripter" \
             "${{ matrix.arch }}" \
-            "dist/transcripter-macos-${{ matrix.arch }}.tar.gz"
+            "dist/transcripter-v${{ needs.test.outputs.version }}-macos-${{ matrix.arch }}.tar.gz"
           "target/${{ matrix.target }}/release/transcripter" --version
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6, Node 24
         with:
-          name: release-macos-${{ matrix.arch }}
-          path: dist/transcripter-macos-${{ matrix.arch }}.tar.gz
+          name: release-v${{ needs.test.outputs.version }}-macos-${{ matrix.arch }}
+          path: dist/transcripter-v${{ needs.test.outputs.version }}-macos-${{ matrix.arch }}.tar.gz
           if-no-files-found: error
 
   release:
     name: Publish tagged release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows, macos]
+    needs: [test, linux, linux_vulkan, windows, macos]
     runs-on: ubuntu-22.04
+    env:
+      APP_VERSION: ${{ needs.test.outputs.version }}
     permissions:
       contents: write
     steps:
@@ -330,15 +390,17 @@ jobs:
             licenses/GCC-RUNTIME-LIBRARY-EXCEPTION.txt \
             licenses/WHISPER-CPP-MIT.txt \
             licenses/WHISPER-RS-UNLICENSE.txt \
+            licenses/VULKAN-LOADER-APACHE-2.0.txt \
             release/
           cd release
           sha256sum \
-            transcripter-linux-x86_64.run \
-            transcripter-linux-arm64.run \
-            transcripter-windows-x86_64.exe \
-            transcripter-windows-arm64.exe \
-            transcripter-macos-x86_64.tar.gz \
-            transcripter-macos-arm64.tar.gz \
+            transcripter-v${APP_VERSION}-linux-x86_64.run \
+            transcripter-v${APP_VERSION}-linux-x86_64-vulkan.run \
+            transcripter-v${APP_VERSION}-linux-arm64.run \
+            transcripter-v${APP_VERSION}-windows-x86_64.exe \
+            transcripter-v${APP_VERSION}-windows-arm64.exe \
+            transcripter-v${APP_VERSION}-macos-x86_64.tar.gz \
+            transcripter-v${APP_VERSION}-macos-arm64.tar.gz \
             ffmpeg-${FFMPEG_VERSION}.tar.xz \
             LICENSE \
             GPUI-APACHE-2.0.txt \
@@ -346,6 +408,7 @@ jobs:
             GCC-RUNTIME-LIBRARY-EXCEPTION.txt \
             WHISPER-CPP-MIT.txt \
             WHISPER-RS-UNLICENSE.txt \
+            VULKAN-LOADER-APACHE-2.0.txt \
             THIRD_PARTY_NOTICES.md \
             > SHA256SUMS
       - name: Create GitHub Release from tag

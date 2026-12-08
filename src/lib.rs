@@ -30,6 +30,9 @@ pub const THIRD_PARTY_NOTICE: &str = concat!(
     include_str!("../licenses/GPL-3.0.txt"),
     "\n",
     include_str!("../licenses/GCC-RUNTIME-LIBRARY-EXCEPTION.txt"),
+    "\nOptional Linux Vulkan package notice:\n",
+    "The Vulkan GPU package includes the Khronos Vulkan loader under Apache-2.0.\n\n",
+    include_str!("../licenses/VULKAN-LOADER-APACHE-2.0.txt"),
     "\nFFmpeg notice:\n",
     "Transcripter release builds include FFmpeg 8.0.1, used as separate helper programs under LGPL-2.1-or-later.\n",
     "FFmpeg source: https://ffmpeg.org/releases/ffmpeg-8.0.1.tar.xz\n",
@@ -343,6 +346,12 @@ pub fn run_cli(cli: Cli) -> Result<()> {
                 video.display(),
                 destination.display()
             );
+        }
+        Command::Info => {
+            println!("Transcripter {}", env!("CARGO_PKG_VERSION"));
+            println!("Model: Base English q5_1 (offline)");
+            println!("Acceleration: {}", transcription::acceleration_label());
+            println!("Output container: Matroska (.mkv)");
         }
         Command::Licenses => print!("{THIRD_PARTY_NOTICE}"),
     }

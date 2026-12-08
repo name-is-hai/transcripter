@@ -33,7 +33,7 @@ impl TranscripterApp {
             output_dir: None,
             external_subtitle: None,
             status_kind: StatusKind::Ready,
-            status: "Choose one or more MKV files to begin.".to_owned(),
+            status: "Choose one or more video files to begin.".to_owned(),
             busy: false,
         }
     }
@@ -46,7 +46,7 @@ impl TranscripterApp {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("Choose MKV videos".into()),
+            prompt: Some("Choose video files".into()),
         });
 
         cx.spawn(async move |view, cx| {
@@ -418,7 +418,7 @@ impl Render for TranscripterApp {
                                     .child(
                                         control(
                                             "choose-videos",
-                                            "Choose MKV videos",
+                                            "Choose video files",
                                             true,
                                             false,
                                             self.busy,
@@ -529,9 +529,10 @@ impl Render for TranscripterApp {
                             .text_color(status_color)
                             .child(self.status.clone()),
                     )
-                    .child(div().text_sm().text_color(rgb(0x64748b)).child(
-                        "Release builds include FFmpeg (LGPL) and offline Whisper transcription. See the licenses command.",
-                    )),
+                    .child(div().text_sm().text_color(rgb(0x64748b)).child(format!(
+                        "Offline Whisper acceleration: {}. See the licenses command.",
+                        crate::transcription::acceleration_label()
+                    ))),
             )
     }
 }
