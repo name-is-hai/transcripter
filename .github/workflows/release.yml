@@ -162,9 +162,11 @@ jobs:
           - runner: windows-2025
             target: x86_64-pc-windows-msvc
             arch: x86_64
+            msvc_arch: amd64
           - runner: windows-11-arm
             target: aarch64-pc-windows-msvc
             arch: arm64
+            msvc_arch: arm64
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6, Node 24
@@ -185,16 +187,33 @@ jobs:
       - name: Build unified GUI and CLI executable
         shell: pwsh
         env:
+          CMAKE_GENERATOR: Ninja
           CMAKE_MSVC_RUNTIME_LIBRARY: MultiThreaded
           TRANSCRIPTER_FFMPEG_BIN: ${{ github.workspace }}\helper\ffmpeg.exe
           TRANSCRIPTER_FFPROBE_BIN: ${{ github.workspace }}\helper\ffprobe.exe
           TRANSCRIPTER_WHISPER_MODEL: ${{ github.workspace }}\model\${{ env.WHISPER_MODEL_NAME }}
           RUSTFLAGS: -C target-feature=+crt-static
-        run: >-
-          cargo build --release --locked
-          --target "${{ matrix.target }}"
-          --features gui,bundled-media-tools,bundled-transcription
-          --bin transcripter
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $installation = & $vswhere -latest -products * -property installationPath
+          if (-not $installation) {
+            throw "Visual Studio installation was not found"
+          }
+          $devCmd = Join-Path $installation "Common7\Tools\VsDevCmd.bat"
+          $command = "`"$devCmd`" -no_logo -arch=${{ matrix.msvc_arch }} -host_arch=${{ matrix.msvc_arch }} && set"
+          & $env:ComSpec /s /c $command | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') {
+              [Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process')
+            }
+          }
+          ninja --version
+          cargo build --release --locked `
+            --target "${{ matrix.target }}" `
+            --features gui,bundled-media-tools,bundled-transcription `
+            --bin transcripter
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
       - name: Package Windows executable
         shell: pwsh
         run: |
