@@ -164,12 +164,18 @@ jobs:
             target: x86_64-pc-windows-msvc
             arch: x86_64
             msvc_arch: amd64
-            clang_target: x86_64-pc-windows-msvc
+            c_compiler: cl
+            cxx_compiler: cl
+            c_flags: ""
+            cxx_flags: /EHsc
           - runner: windows-11-arm
             target: aarch64-pc-windows-msvc
             arch: arm64
             msvc_arch: arm64
-            clang_target: aarch64-pc-windows-msvc
+            c_compiler: clang-cl
+            cxx_compiler: clang-cl
+            c_flags: --target=aarch64-pc-windows-msvc
+            cxx_flags: --target=aarch64-pc-windows-msvc /EHsc
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6, Node 24
@@ -190,10 +196,10 @@ jobs:
       - name: Build unified GUI and CLI executable
         shell: pwsh
         env:
-          CMAKE_C_COMPILER: clang-cl
-          CMAKE_C_FLAGS: --target=${{ matrix.clang_target }}
-          CMAKE_CXX_COMPILER: clang-cl
-          CMAKE_CXX_FLAGS: --target=${{ matrix.clang_target }}
+          CMAKE_C_COMPILER: ${{ matrix.c_compiler }}
+          CMAKE_C_FLAGS: ${{ matrix.c_flags }}
+          CMAKE_CXX_COMPILER: ${{ matrix.cxx_compiler }}
+          CMAKE_CXX_FLAGS: ${{ matrix.cxx_flags }}
           CMAKE_GENERATOR: Ninja
           CMAKE_MSVC_RUNTIME_LIBRARY: MultiThreaded
           TRANSCRIPTER_FFMPEG_BIN: ${{ github.workspace }}\helper\ffmpeg.exe
