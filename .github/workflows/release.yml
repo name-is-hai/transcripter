@@ -13,6 +13,9 @@ env:
   CARGO_TERM_COLOR: always
   FFMPEG_VERSION: 8.0.1
   FFMPEG_SHA256: 05ee0b03119b45c0bdb4df654b96802e909e0a752f72e4fe3794f487229e5a41
+  WHISPER_MODEL_NAME: ggml-base.en-q5_1.bin
+  WHISPER_MODEL_SHA256: 4baf70dd0d7c4247ba2b81fafd9c01005ac77c2f9ef064e00dcf195d0e2fdd2f
+  WHISPER_MODEL_URL: https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.en-q5_1.bin
 
 jobs:
   test:
@@ -35,9 +38,29 @@ jobs:
       - name: Run tests
         run: cargo test --locked --lib --test cli
 
+  model:
+    name: Verify offline English model
+    needs: test
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Download and verify quantized Base English model
+        run: |
+          mkdir model
+          curl --fail --location --silent --show-error \
+            "$WHISPER_MODEL_URL" \
+            --output "model/$WHISPER_MODEL_NAME"
+          echo "$WHISPER_MODEL_SHA256  model/$WHISPER_MODEL_NAME" \
+            | sha256sum --check
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6, Node 24
+        with:
+          name: build-whisper-model
+          path: model/${{ env.WHISPER_MODEL_NAME }}
+          if-no-files-found: error
+          retention-days: 1
+
   linux:
     name: Linux ${{ matrix.arch }} portable executable
-    needs: test
+    needs: [test, model]
     strategy:
       fail-fast: false
       matrix:
@@ -49,11 +72,16 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6, Node 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8, Node 24
+        with:
+          name: build-whisper-model
+          path: model
       - name: Install native build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install --yes \
             build-essential \
+            cmake \
             curl \
             ffmpeg \
             libfontconfig1-dev \
@@ -75,14 +103,15 @@ jobs:
         env:
           TRANSCRIPTER_FFMPEG_BIN: ${{ runner.temp }}/ffmpeg/bin/ffmpeg
           TRANSCRIPTER_FFPROBE_BIN: ${{ runner.temp }}/ffmpeg/bin/ffprobe
-        run: cargo build --release --locked --features gui,bundled-media-tools --bin transcripter
+          TRANSCRIPTER_WHISPER_MODEL: ${{ github.workspace }}/model/${{ env.WHISPER_MODEL_NAME }}
+        run: cargo build --release --locked --features gui,bundled-media-tools,bundled-transcription --bin transcripter
       - name: Package one-file Linux executable
         run: |
           chmod +x scripts/package-linux.sh
           scripts/package-linux.sh \
             target/release/transcripter \
             "dist/transcripter-linux-${{ matrix.arch }}.run"
-          "dist/transcripter-linux-${{ matrix.arch }}.run" licenses
+          "dist/transcripter-linux-${{ matrix.arch }}.run" --version
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6, Node 24
         with:
           name: release-linux-${{ matrix.arch }}
@@ -125,7 +154,7 @@ jobs:
 
   windows:
     name: Windows ${{ matrix.arch }} portable executable
-    needs: [test, windows_ffmpeg]
+    needs: [test, model, windows_ffmpeg]
     strategy:
       fail-fast: false
       matrix:
@@ -143,6 +172,10 @@ jobs:
         with:
           name: build-windows-ffmpeg-x86_64
           path: helper
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8, Node 24
+        with:
+          name: build-whisper-model
+          path: model
       - name: Verify bundled helper compatibility
         shell: pwsh
         run: '& .\helper\ffprobe.exe -version'
@@ -152,13 +185,15 @@ jobs:
       - name: Build unified GUI and CLI executable
         shell: pwsh
         env:
+          CMAKE_MSVC_RUNTIME_LIBRARY: MultiThreaded
           TRANSCRIPTER_FFMPEG_BIN: ${{ github.workspace }}\helper\ffmpeg.exe
           TRANSCRIPTER_FFPROBE_BIN: ${{ github.workspace }}\helper\ffprobe.exe
+          TRANSCRIPTER_WHISPER_MODEL: ${{ github.workspace }}\model\${{ env.WHISPER_MODEL_NAME }}
           RUSTFLAGS: -C target-feature=+crt-static
         run: >-
           cargo build --release --locked
           --target "${{ matrix.target }}"
-          --features gui,bundled-media-tools
+          --features gui,bundled-media-tools,bundled-transcription
           --bin transcripter
       - name: Package Windows executable
         shell: pwsh
@@ -182,7 +217,7 @@ jobs:
 
   macos:
     name: macOS ${{ matrix.arch }} application
-    needs: test
+    needs: [test, model]
     strategy:
       fail-fast: false
       matrix:
@@ -198,6 +233,10 @@ jobs:
       MACOSX_DEPLOYMENT_TARGET: "12.0"
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6, Node 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8, Node 24
+        with:
+          name: build-whisper-model
+          path: model
       - name: Select Rust target
         run: rustup target add "${{ matrix.target }}"
       - name: Build minimal LGPL FFmpeg helpers
@@ -206,10 +245,11 @@ jobs:
         env:
           TRANSCRIPTER_FFMPEG_BIN: ${{ runner.temp }}/ffmpeg/bin/ffmpeg
           TRANSCRIPTER_FFPROBE_BIN: ${{ runner.temp }}/ffmpeg/bin/ffprobe
+          TRANSCRIPTER_WHISPER_MODEL: ${{ github.workspace }}/model/${{ env.WHISPER_MODEL_NAME }}
         run: >-
           cargo build --release --locked
           --target "${{ matrix.target }}"
-          --features gui,bundled-media-tools
+          --features gui,bundled-media-tools,bundled-transcription
           --bin transcripter
       - name: Package macOS application
         env:
@@ -220,7 +260,7 @@ jobs:
             "target/${{ matrix.target }}/release/transcripter" \
             "${{ matrix.arch }}" \
             "dist/transcripter-macos-${{ matrix.arch }}.tar.gz"
-          "target/${{ matrix.target }}/release/transcripter" licenses
+          "target/${{ matrix.target }}/release/transcripter" --version
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6, Node 24
         with:
           name: release-macos-${{ matrix.arch }}
@@ -248,7 +288,15 @@ jobs:
             --output "release/ffmpeg-${FFMPEG_VERSION}.tar.xz"
           echo "$FFMPEG_SHA256  release/ffmpeg-${FFMPEG_VERSION}.tar.xz" \
             | sha256sum --check
-          cp LICENSE THIRD_PARTY_NOTICES.md licenses/GPUI-APACHE-2.0.txt release/
+          cp \
+            LICENSE \
+            THIRD_PARTY_NOTICES.md \
+            licenses/GPUI-APACHE-2.0.txt \
+            licenses/GPL-3.0.txt \
+            licenses/GCC-RUNTIME-LIBRARY-EXCEPTION.txt \
+            licenses/WHISPER-CPP-MIT.txt \
+            licenses/WHISPER-RS-UNLICENSE.txt \
+            release/
           cd release
           sha256sum \
             transcripter-linux-x86_64.run \
@@ -260,6 +308,10 @@ jobs:
             ffmpeg-${FFMPEG_VERSION}.tar.xz \
             LICENSE \
             GPUI-APACHE-2.0.txt \
+            GPL-3.0.txt \
+            GCC-RUNTIME-LIBRARY-EXCEPTION.txt \
+            WHISPER-CPP-MIT.txt \
+            WHISPER-RS-UNLICENSE.txt \
             THIRD_PARTY_NOTICES.md \
             > SHA256SUMS
       - name: Create GitHub Release from tag

@@ -96,6 +96,13 @@ fn parse_probe(path: &Path, stdout: &[u8]) -> Result<MediaInfo> {
     })
 }
 
+pub(crate) fn should_transcribe_english(tracks: &[SubtitleTrack], requested: &str) -> bool {
+    canonical_language(requested) == Some("eng")
+        && !tracks
+            .iter()
+            .any(|track| match_score(track, requested).is_some())
+}
+
 pub fn select_subtitle<'a>(
     tracks: &'a [SubtitleTrack],
     requested: &str,
@@ -268,7 +275,14 @@ pub fn default_extract_path(input: &Path, language: &str, output_dir: Option<&Pa
 }
 
 pub fn default_added_path(input: &Path) -> PathBuf {
-    let directory = input.parent().unwrap_or_else(|| Path::new("."));
+    default_added_path_in(input, None)
+}
+
+pub fn default_added_path_in(input: &Path, output_dir: Option<&Path>) -> PathBuf {
+    let directory = output_dir
+        .map(Path::to_path_buf)
+        .or_else(|| input.parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| PathBuf::from("."));
     let stem = input.file_stem().unwrap_or_else(|| OsStr::new("video"));
     let mut name = OsString::from(stem);
     name.push(".subtitled.mkv");
@@ -295,7 +309,7 @@ fn match_score(track: &SubtitleTrack, requested: &str) -> Option<u8> {
     if track
         .title
         .as_deref()
-        .and_then(canonical_language)
+        .and_then(canonical_title_language)
         .is_some_and(|code| code == requested_code)
     {
         return Some(80);
@@ -309,6 +323,15 @@ fn match_score(track: &SubtitleTrack, requested: &str) -> Option<u8> {
         return Some(70);
     }
     None
+}
+
+fn canonical_title_language(value: &str) -> Option<&'static str> {
+    canonical_language(value).or_else(|| {
+        value
+            .split(|character: char| !character.is_alphabetic())
+            .find(|part| !part.is_empty())
+            .and_then(canonical_language)
+    })
 }
 
 fn canonical_language(value: &str) -> Option<&'static str> {
@@ -512,6 +535,27 @@ mod tests {
         let tracks = vec![track(9, "English", None), track(13, "French", None)];
         assert_eq!(select_subtitle(&tracks, "eng").unwrap().stream_index, 9);
         assert_eq!(select_subtitle(&tracks, "fr").unwrap().stream_index, 13);
+    }
+
+    #[test]
+    fn missing_english_uses_transcription_fallback_only_when_needed() {
+        assert!(should_transcribe_english(&[], "English"));
+        assert!(should_transcribe_english(&[], "en"));
+        assert!(!should_transcribe_english(&[], "French"));
+        assert!(!should_transcribe_english(
+            &[track(9, "English", None)],
+            "English"
+        ));
+        assert!(!should_transcribe_english(
+            &[track(10, "English SDH", None)],
+            "English"
+        ));
+        assert_eq!(
+            select_subtitle(&[track(10, "English 2", None)], "English")
+                .unwrap()
+                .stream_index,
+            10
+        );
     }
 
     #[test]

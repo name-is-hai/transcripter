@@ -1,6 +1,6 @@
 [package]
 name = "transcripter"
-version = "0.1.7"
+version = "0.2.0"
 edition = "2024"
 description = "Inspect, extract, and add subtitle tracks in MKV files"
 authors = ["Vu Dao Ngoc Hai"]
@@ -9,8 +9,10 @@ license = "MIT"
 [features]
 default = []
 bundled-media-tools = ["dep:sha2"]
+bundled-transcription = ["transcription"]
 gui-core = ["dep:gpui"]
-gui = ["gui-core", "gpui/wayland", "gpui/windows-manifest", "gpui/x11"]
+gui = ["gui-core", "gpui/wayland", "gpui/windows-manifest", "gpui/x11", "transcription"]
+transcription = ["dep:whisper-rs"]
 
 [dependencies]
 anyhow = "1.0"
@@ -19,6 +21,7 @@ gpui = { version = "0.2.2", optional = true, default-features = false }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = { version = "0.10", optional = true }
+whisper-rs = { version = "0.16", optional = true }
 
 [dev-dependencies]
 tempfile = "3.18"

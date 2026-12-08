@@ -24,7 +24,7 @@ while ((${#queue[@]})); do
     [[ -n "$library" && -f "$library" ]] || continue
     base=$(basename "$library")
     case "$base" in
-      ld-linux*.so*|libc.so.*|libdl.so.*|libgcc_s.so.*|libm.so.*|libpthread.so.*|libresolv.so.*|librt.so.*|libstdc++.so.*)
+      ld-linux*.so*|libc.so.*|libdl.so.*|libm.so.*|libpthread.so.*|libresolv.so.*|librt.so.*)
         continue
         ;;
     esac

@@ -52,7 +52,23 @@ configure_flags=(
   --enable-muxer=matroska
   --enable-muxer=srt
   --enable-decoder=subrip
+  --enable-decoder=aac
+  --enable-decoder=ac3
+  --enable-decoder=eac3
+  --enable-decoder=dca
+  --enable-decoder=truehd
+  --enable-decoder=flac
+  --enable-decoder=mp3
+  --enable-decoder=mp3float
+  --enable-decoder=opus
+  --enable-decoder=pcm_f32le
+  --enable-decoder=pcm_s16le
+  --enable-decoder=pcm_s24le
+  --enable-decoder=vorbis
   --enable-encoder=subrip
+  --enable-encoder=pcm_f32le
+  --enable-filter=aresample
+  --enable-muxer=pcm_f32le
   --extra-version=transcripter
 )
 

@@ -33,6 +33,17 @@ pub enum Command {
         output_dir: Option<PathBuf>,
     },
 
+    /// Generate English subtitles from audio and add them to new MKV files.
+    Generate {
+        /// MKV files to transcribe.
+        #[arg(required = true, value_name = "VIDEO")]
+        videos: Vec<PathBuf>,
+
+        /// Put generated SRT and MKV files in this directory.
+        #[arg(short, long, value_name = "DIRECTORY")]
+        output_dir: Option<PathBuf>,
+    },
+
     /// Add an external SRT as a selectable track in a new MKV.
     Add {
         /// Source MKV file.

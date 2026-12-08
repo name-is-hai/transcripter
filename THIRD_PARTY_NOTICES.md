@@ -2,11 +2,25 @@
 
 ## GPUI 0.2.2
 
-Transcripter uses the official [GPUI](https://gpui.rs/) source under Apache-2.0. The release is vendored in `vendor/gpui` so the Windows build can replace one `u_strlen` call with an equivalent Rust UTF-16 terminator scan. This removes GPUI's startup dependency on the unresolved `icuuc.dll` entry point without changing its behavior.
+Transcripter uses the official [GPUI](https://gpui.rs/) source under Apache-2.0. The release is vendored in `vendor/gpui` with two compatibility changes: a Rust UTF-16 terminator scan replaces the unresolved Windows `u_strlen` import, and two float literals are explicitly typed for Rust 1.99. Neither change alters application behavior.
 
 - Original package: <https://crates.io/crates/gpui/0.2.2>
 - Vendored source: [`vendor/gpui`](vendor/gpui)
 - License text: [`licenses/GPUI-APACHE-2.0.txt`](licenses/GPUI-APACHE-2.0.txt)
+
+## Offline English transcription
+
+Release builds contain `whisper-rs` 0.16.0 and its bundled whisper.cpp engine for CPU speech recognition. They also embed the quantized Base English model `ggml-base.en-q5_1.bin` from the [official whisper.cpp model repository](https://huggingface.co/ggerganov/whisper.cpp), whose repository metadata declares the MIT license.
+
+- Model: <https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.en-q5_1.bin>
+- Model SHA-256: `4baf70dd0d7c4247ba2b81fafd9c01005ac77c2f9ef064e00dcf195d0e2fdd2f`
+- `whisper-rs` license: [`licenses/WHISPER-RS-UNLICENSE.txt`](licenses/WHISPER-RS-UNLICENSE.txt)
+- whisper.cpp license: [`licenses/WHISPER-CPP-MIT.txt`](licenses/WHISPER-CPP-MIT.txt)
+
+Linux `.run` packages also carry `libstdc++.so.6` and `libgcc_s.so.1` so users do not install a C++ runtime separately. These GCC runtime libraries are distributed under GPL-3.0 with the GCC Runtime Library Exception.
+
+- GPL-3.0 text: [`licenses/GPL-3.0.txt`](licenses/GPL-3.0.txt)
+- GCC Runtime Library Exception: [`licenses/GCC-RUNTIME-LIBRARY-EXCEPTION.txt`](licenses/GCC-RUNTIME-LIBRARY-EXCEPTION.txt)
 
 ## FFmpeg 8.0.1
 

@@ -103,6 +103,8 @@ fn cli_inspects_extracts_and_adds_without_touching_source() {
     assert!(license_text.contains("Vu Dao Ngoc Hai"));
     assert!(license_text.contains("official GPUI 0.2.2"));
     assert!(license_text.contains("Apache License"));
+    assert!(license_text.contains("whisper-rs 0.16.0"));
+    assert!(license_text.contains("GCC Runtime Library Exception"));
     assert!(license_text.contains("FFmpeg 8.0.1"));
     assert!(license_text.contains("GNU LESSER GENERAL PUBLIC LICENSE"));
 
@@ -111,6 +113,16 @@ fn cli_inspects_extracts_and_adds_without_touching_source() {
     let stdout = String::from_utf8(inspected.stdout).unwrap();
     assert!(stdout.contains("language=eng"));
     assert!(stdout.contains("title=English"));
+
+    #[cfg(not(feature = "transcription"))]
+    {
+        let generated = run(transcripter(directory.path()).arg("generate").arg(&video));
+        assert!(!generated.status.success());
+        assert!(
+            String::from_utf8_lossy(&generated.stderr)
+                .contains("automatic transcription is unavailable")
+        );
+    }
 
     let output_directory = directory.path().join("subtitles");
     let extracted = run(transcripter(directory.path())

@@ -173,6 +173,51 @@ impl TranscripterApp {
         .detach();
     }
 
+    fn generate_and_add(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let Some(video) = self
+            .selected_video
+            .and_then(|index| self.videos.get(index))
+            .map(|video| video.path.clone())
+        else {
+            self.finish_error("Select a video first.".to_owned(), cx);
+            return;
+        };
+        let output_dir = self.output_dir.clone();
+        self.start_work(
+            format!(
+                "Generating English subtitles from {}. This can take several minutes…",
+                video.display()
+            ),
+            cx,
+        );
+
+        cx.spawn(async move |view, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    crate::generate_and_add_subtitles(&[video], output_dir.as_deref())
+                })
+                .await;
+            let _ = view.update(cx, |this, cx| match result {
+                Ok(outputs) => {
+                    let output = &outputs[0];
+                    this.finish_success(
+                        format!(
+                            "Generated:\nSRT: {}\nMKV: {}",
+                            output.subtitle.display(),
+                            output.output.display()
+                        ),
+                        cx,
+                    );
+                }
+                Err(error) => this.finish_error(format!("{error:#}"), cx),
+            });
+        })
+        .detach();
+    }
+
     fn add_external(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
         if self.busy {
             return;
@@ -358,7 +403,7 @@ impl Render for TranscripterApp {
                             .gap_1()
                             .child(div().text_2xl().child("Transcripter"))
                             .child(div().text_color(rgb(0x94a3b8)).child(
-                                "Extract or add subtitle tracks without re-encoding video.",
+                                "Extract, generate, or add subtitle tracks without re-encoding video.",
                             )),
                     )
                     .child(
@@ -385,7 +430,12 @@ impl Render for TranscripterApp {
                     )
                     .child(
                         card()
-                            .child(div().text_lg().child("2. Extract embedded subtitles"))
+                            .child(div().text_lg().child("2. Extract or generate an SRT"))
+                            .child(
+                                div()
+                                    .text_color(rgb(0x94a3b8))
+                                    .child("If an English track is missing, the offline model generates it from audio."),
+                            )
                             .child(
                                 div()
                                     .text_color(rgb(0x94a3b8))
@@ -421,7 +471,24 @@ impl Render for TranscripterApp {
                     )
                     .child(
                         card()
-                            .child(div().text_lg().child("3. Add an external subtitle"))
+                            .child(div().text_lg().child("3. Generate and attach English subtitles"))
+                            .child(div().text_color(rgb(0x94a3b8)).child(
+                                "Transcribe the selected video's audio, keep the generated SRT, and create a new subtitled MKV.",
+                            ))
+                            .child(
+                                control(
+                                    "generate-and-add",
+                                    "Generate English and create MKV",
+                                    true,
+                                    false,
+                                    self.busy || self.selected_video.is_none(),
+                                )
+                                .on_click(cx.listener(Self::generate_and_add)),
+                            ),
+                    )
+                    .child(
+                        card()
+                            .child(div().text_lg().child("4. Add an external subtitle"))
                             .child(div().text_color(rgb(0x94a3b8)).child(
                                 "The selected SRT is added as English to the selected video.",
                             ))
@@ -463,7 +530,7 @@ impl Render for TranscripterApp {
                             .child(self.status.clone()),
                     )
                     .child(div().text_sm().text_color(rgb(0x64748b)).child(
-                        "Release builds include FFmpeg under LGPL-2.1-or-later. Source: ffmpeg.org",
+                        "Release builds include FFmpeg (LGPL) and offline Whisper transcription. See the licenses command.",
                     )),
             )
     }

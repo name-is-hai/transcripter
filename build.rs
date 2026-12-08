@@ -6,19 +6,34 @@ const FFMPEG_VERSION: &str = "8.0.1";
 fn main() {
     println!("cargo:rerun-if-env-changed=TRANSCRIPTER_FFMPEG_BIN");
     println!("cargo:rerun-if-env-changed=TRANSCRIPTER_FFPROBE_BIN");
+    println!("cargo:rerun-if-env-changed=TRANSCRIPTER_WHISPER_MODEL");
 
-    if env::var_os("CARGO_FEATURE_BUNDLED_MEDIA_TOOLS").is_none() {
-        return;
+    if env::var_os("CARGO_FEATURE_BUNDLED_MEDIA_TOOLS").is_some() {
+        export_file(
+            "bundled-media-tools",
+            "TRANSCRIPTER_FFMPEG_BIN",
+            "TRANSCRIPTER_EMBEDDED_FFMPEG",
+        );
+        export_file(
+            "bundled-media-tools",
+            "TRANSCRIPTER_FFPROBE_BIN",
+            "TRANSCRIPTER_EMBEDDED_FFPROBE",
+        );
+        println!("cargo:rustc-env=TRANSCRIPTER_FFMPEG_VERSION={FFMPEG_VERSION}");
     }
 
-    export_tool("TRANSCRIPTER_FFMPEG_BIN", "TRANSCRIPTER_EMBEDDED_FFMPEG");
-    export_tool("TRANSCRIPTER_FFPROBE_BIN", "TRANSCRIPTER_EMBEDDED_FFPROBE");
-    println!("cargo:rustc-env=TRANSCRIPTER_FFMPEG_VERSION={FFMPEG_VERSION}");
+    if env::var_os("CARGO_FEATURE_BUNDLED_TRANSCRIPTION").is_some() {
+        export_file(
+            "bundled-transcription",
+            "TRANSCRIPTER_WHISPER_MODEL",
+            "TRANSCRIPTER_EMBEDDED_WHISPER_MODEL",
+        );
+    }
 }
 
-fn export_tool(input_variable: &str, output_variable: &str) {
+fn export_file(feature: &str, input_variable: &str, output_variable: &str) {
     let path = env::var_os(input_variable).unwrap_or_else(|| {
-        panic!("feature 'bundled-media-tools' requires the {input_variable} environment variable")
+        panic!("feature '{feature}' requires the {input_variable} environment variable")
     });
     let path = absolute_path(Path::new(&path));
     let metadata = path
@@ -26,7 +41,7 @@ fn export_tool(input_variable: &str, output_variable: &str) {
         .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
     assert!(
         metadata.is_file(),
-        "embedded media tool is not a file: {}",
+        "embedded release input is not a file: {}",
         path.display()
     );
 

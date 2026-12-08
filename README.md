@@ -1,13 +1,15 @@
 # Transcripter
 
-Transcripter is a Rust desktop application and CLI for inspecting, extracting, and adding subtitle tracks in MKV files. The interface uses the official [`gpui`](https://crates.io/crates/gpui) crate documented at [gpui.rs](https://gpui.rs/). GPUI 0.2.2 is vendored with one Windows-only compatibility change that removes an unresolved ICU entry-point import; details and its Apache-2.0 license are in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+Transcripter is a Rust desktop application and CLI for inspecting, extracting, generating, and adding subtitle tracks in MKV files. The interface uses the official [`gpui`](https://crates.io/crates/gpui) crate documented at [gpui.rs](https://gpui.rs/). GPUI 0.2.2 is vendored with two compatibility-only changes for Windows startup and Rust 1.99; details and its Apache-2.0 license are in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
 A release executable contains both interfaces:
 
 - run it without arguments to open the GPUI desktop interface;
-- pass `inspect`, `extract`, `add`, or `licenses` to use the CLI.
+- pass `inspect`, `extract`, `generate`, `add`, or `licenses` to use the CLI.
 
 The program never overwrites an existing output. Adding a subtitle copies the original video, audio, attachments, chapters, metadata, and subtitle streams into a new MKV without re-encoding them.
+
+If an English subtitle track is missing, release builds transcribe the first audio track locally with the bundled quantized Base English Whisper model. No audio or text is uploaded. `extract --language English` automatically falls back to transcription, while `generate` always creates both an English SRT and a new `.subtitled.mkv`.
 
 ## Portable releases
 
@@ -22,7 +24,7 @@ Tagged releases contain one downloadable application package per platform:
 | macOS Intel | `transcripter-macos-x86_64.tar.gz` | Extract and open `Transcripter.app` |
 | macOS Apple Silicon | `transcripter-macos-arm64.tar.gz` | Extract and open `Transcripter.app` |
 
-Release builds embed minimal `ffmpeg` and `ffprobe` helper programs. Users do not install Rust, FFmpeg, or development libraries. The application extracts the helpers into a private user cache and verifies their SHA-256 digest before execution.
+Release builds embed minimal `ffmpeg` and `ffprobe` helper programs plus the approximately 57 MB `ggml-base.en-q5_1` speech model. Users do not install Rust, FFmpeg, Whisper, models, or development libraries. The application extracts the media helpers into a private user cache and verifies their SHA-256 digest before execution; the speech model is read directly from the application.
 
 The operating system still supplies its normal windowing, graphics-driver, and C runtime components. The Linux `.run` files carry the non-core GUI libraries linked by each native build. The Windows ARM64 application is native ARM64; its small x86_64 FFmpeg helpers run through Windows 11 on ARM's built-in x64 emulation and are smoke-tested on the ARM64 runner. macOS packages are ad-hoc signed; without Apple signing credentials, Gatekeeper may require using **Open** from the context menu on first launch.
 
@@ -34,6 +36,7 @@ On Fedora, install the local build requirements with:
 
 ```bash
 sudo dnf install \
+  cmake \
   ffmpeg \
   gcc-c++ \
   libxcb-devel \
@@ -41,11 +44,14 @@ sudo dnf install \
   libxkbcommon-x11-devel
 ```
 
-Run the GUI:
+Run the GUI. Set the model path when testing transcription from a development build:
 
 ```bash
-cargo run --features gui --bin transcripter
+TRANSCRIPTER_WHISPER_MODEL=/path/to/ggml-base.en-q5_1.bin \
+  cargo run --features gui --bin transcripter
 ```
+
+Tagged releases embed the model and do not use this environment variable.
 
 ## CLI
 
@@ -57,7 +63,7 @@ cargo run --bin transcripter -- inspect \
   "/home/liam/Downloads/Friends S1E2.mkv"
 ```
 
-Extract the embedded track titled `English`:
+Extract the track titled `English`. If it is missing in a release build, this command generates it from audio instead:
 
 ```bash
 cargo run --bin transcripter -- extract \
@@ -73,6 +79,17 @@ This produces:
 /home/liam/Downloads/subtitles/Friends S1E1.en.srt
 /home/liam/Downloads/subtitles/Friends S1E2.en.srt
 ```
+
+Generate English subtitles from audio and attach them to new MKV files explicitly:
+
+```bash
+transcripter generate \
+  "/path/to/episode1.mkv" \
+  "/path/to/episode2.mkv" \
+  --output-dir "/path/to/generated"
+```
+
+Each input produces an `.en.srt` and a `.subtitled.mkv`. Transcription is CPU-only and can take several minutes for a full episode.
 
 Add an external SRT as a selectable track:
 
@@ -93,15 +110,19 @@ The workflow in `.github/workflows/release.yml` builds Linux and Windows applica
 Create a release with:
 
 ```bash
-git tag v0.1.7
-git push origin v0.1.7
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
 A tag run creates the GitHub Release and uploads all platform packages, `SHA256SUMS`, notices, and the exact FFmpeg source archive required for license compliance. A manual run builds downloadable workflow artifacts but does not create a GitHub Release.
 
 ## Embedded FFmpeg
 
-`scripts/build-ffmpeg.sh` builds FFmpeg 8.0.1 with only the Matroska, SRT, file-protocol, SubRip, `ffmpeg`, and `ffprobe` features needed by this application. GPL and nonfree components are disabled.
+`scripts/build-ffmpeg.sh` builds FFmpeg 8.0.1 with the Matroska and SRT features used for subtitle remuxing, common audio decoders, and raw 16 kHz float PCM output for transcription. GPL and nonfree components are disabled.
+
+## Offline transcription model
+
+Release builds use `ggml-base.en-q5_1.bin` from the official whisper.cpp model repository. The release workflow downloads it once, verifies SHA-256 `4baf70dd0d7c4247ba2b81fafd9c01005ac77c2f9ef064e00dcf195d0e2fdd2f`, and embeds it into every architecture package. Inference runs locally on CPU through `whisper-rs` and whisper.cpp.
 
 See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). A release executable also prints its notices and complete license text:
 
