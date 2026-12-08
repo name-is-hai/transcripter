@@ -47,6 +47,7 @@ sudo dnf install \
 Run the GUI. Set the model path when testing transcription from a development build:
 
 ```bash
+WHISPER_DONT_GENERATE_BINDINGS=1 \
 TRANSCRIPTER_WHISPER_MODEL=/path/to/ggml-base.en-q5_1.bin \
   cargo run --features gui --bin transcripter
 ```
@@ -110,8 +111,8 @@ The workflow in `.github/workflows/release.yml` builds Linux and Windows applica
 Create a release with:
 
 ```bash
-git tag v0.2.1
-git push origin v0.2.1
+git tag v0.2.2
+git push origin v0.2.2
 ```
 
 A tag run creates the GitHub Release and uploads all platform packages, `SHA256SUMS`, notices, and the exact FFmpeg source archive required for license compliance. A manual run builds downloadable workflow artifacts but does not create a GitHub Release.

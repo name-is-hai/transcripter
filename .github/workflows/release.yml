@@ -104,6 +104,7 @@ jobs:
           TRANSCRIPTER_FFMPEG_BIN: ${{ runner.temp }}/ffmpeg/bin/ffmpeg
           TRANSCRIPTER_FFPROBE_BIN: ${{ runner.temp }}/ffmpeg/bin/ffprobe
           TRANSCRIPTER_WHISPER_MODEL: ${{ github.workspace }}/model/${{ env.WHISPER_MODEL_NAME }}
+          WHISPER_DONT_GENERATE_BINDINGS: "1"
         run: cargo build --release --locked --features gui,bundled-media-tools,bundled-transcription --bin transcripter
       - name: Package one-file Linux executable
         run: |
@@ -163,10 +164,12 @@ jobs:
             target: x86_64-pc-windows-msvc
             arch: x86_64
             msvc_arch: amd64
+            clang_target: x86_64-pc-windows-msvc
           - runner: windows-11-arm
             target: aarch64-pc-windows-msvc
             arch: arm64
             msvc_arch: arm64
+            clang_target: aarch64-pc-windows-msvc
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6, Node 24
@@ -187,6 +190,10 @@ jobs:
       - name: Build unified GUI and CLI executable
         shell: pwsh
         env:
+          CMAKE_C_COMPILER: clang-cl
+          CMAKE_C_FLAGS: --target=${{ matrix.clang_target }}
+          CMAKE_CXX_COMPILER: clang-cl
+          CMAKE_CXX_FLAGS: --target=${{ matrix.clang_target }}
           CMAKE_GENERATOR: Ninja
           CMAKE_MSVC_RUNTIME_LIBRARY: MultiThreaded
           TRANSCRIPTER_FFMPEG_BIN: ${{ github.workspace }}\helper\ffmpeg.exe
@@ -265,6 +272,7 @@ jobs:
           TRANSCRIPTER_FFMPEG_BIN: ${{ runner.temp }}/ffmpeg/bin/ffmpeg
           TRANSCRIPTER_FFPROBE_BIN: ${{ runner.temp }}/ffmpeg/bin/ffprobe
           TRANSCRIPTER_WHISPER_MODEL: ${{ github.workspace }}/model/${{ env.WHISPER_MODEL_NAME }}
+          WHISPER_DONT_GENERATE_BINDINGS: "1"
         run: >-
           cargo build --release --locked
           --target "${{ matrix.target }}"
