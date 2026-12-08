@@ -145,6 +145,7 @@ jobs:
             glslc \
             libfontconfig1-dev \
             libfreetype6-dev \
+            libclang-dev \
             libvulkan-dev \
             libwayland-dev \
             libxcb1-dev \
@@ -160,7 +161,6 @@ jobs:
           TRANSCRIPTER_FFMPEG_BIN: ${{ runner.temp }}/ffmpeg/bin/ffmpeg
           TRANSCRIPTER_FFPROBE_BIN: ${{ runner.temp }}/ffmpeg/bin/ffprobe
           TRANSCRIPTER_WHISPER_MODEL: ${{ github.workspace }}/model/${{ env.WHISPER_MODEL_NAME }}
-          WHISPER_DONT_GENERATE_BINDINGS: "1"
         run: cargo build --release --locked --features gui,bundled-media-tools,bundled-transcription,gpu-vulkan --bin transcripter
       - name: Package one-file Vulkan executable
         run: |
