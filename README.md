@@ -19,13 +19,13 @@ Tagged releases contain one downloadable application package per platform:
 
 | Platform | Release file | Usage |
 | --- | --- | --- |
-| Linux x86_64 CPU | `transcripter-v0.4.0-linux-x86_64.run` | `chmod +x FILE && ./FILE` |
-| Linux x86_64 Vulkan GPU | `transcripter-v0.4.0-linux-x86_64-vulkan.run` | Requires a Vulkan-capable graphics driver |
-| Linux ARM64 CPU | `transcripter-v0.4.0-linux-arm64.run` | `chmod +x FILE && ./FILE` |
-| Windows x86_64 | `transcripter-v0.4.0-windows-x86_64.exe` | Open it normally or use it from PowerShell |
-| Windows ARM64 | `transcripter-v0.4.0-windows-arm64.exe` | Open it normally or use it from PowerShell |
-| macOS Intel | `transcripter-v0.4.0-macos-x86_64.tar.gz` | Metal GPU with automatic CPU fallback |
-| macOS Apple Silicon | `transcripter-v0.4.0-macos-arm64.tar.gz` | Metal GPU with automatic CPU fallback |
+| Linux x86_64 CPU | `transcripter-v0.4.1-linux-x86_64.run` | `chmod +x FILE && ./FILE` |
+| Linux x86_64 Vulkan GPU | `transcripter-v0.4.1-linux-x86_64-vulkan.run` | Requires a Vulkan-capable graphics driver |
+| Linux ARM64 CPU | `transcripter-v0.4.1-linux-arm64.run` | `chmod +x FILE && ./FILE` |
+| Windows x86_64 | `transcripter-v0.4.1-windows-x86_64.exe` | Open it normally or use it from PowerShell |
+| Windows ARM64 | `transcripter-v0.4.1-windows-arm64.exe` | Open it normally or use it from PowerShell |
+| macOS Intel | `transcripter-v0.4.1-macos-x86_64.tar.gz` | Metal GPU with automatic CPU fallback |
+| macOS Apple Silicon | `transcripter-v0.4.1-macos-arm64.tar.gz` | Metal GPU with automatic CPU fallback |
 
 Every release filename includes the Cargo package version. The executable also reports it through `--version` and `info`.
 
@@ -118,8 +118,8 @@ The workflow in `.github/workflows/release.yml` builds Linux and Windows applica
 Create a release with:
 
 ```bash
-git tag v0.4.0
-git push origin v0.4.0
+git tag v0.4.1
+git push origin v0.4.1
 ```
 
 A tag run creates the GitHub Release and uploads all platform packages, `SHA256SUMS`, notices, and the exact FFmpeg source archive required for license compliance. A manual run builds downloadable workflow artifacts but does not create a GitHub Release.
@@ -133,6 +133,8 @@ A tag run creates the GitHub Release and uploads all platform packages, `SHA256S
 Release builds use `ggml-base.en-q5_1.bin` from the official whisper.cpp model repository. The release workflow downloads it once, verifies SHA-256 `4baf70dd0d7c4247ba2b81fafd9c01005ac77c2f9ef064e00dcf195d0e2fdd2f`, and embeds it into every architecture package. Inference runs locally through `whisper-rs` and whisper.cpp on CPU, Metal, or Vulkan depending on the selected package.
 
 For long videos, Transcripter decodes the first audio track once, divides it into two-minute transcription windows with five-second overlap, and processes several CPU windows in parallel. Base-English DTW and token timestamps align each cue to the exact 16 kHz sample offset. Overlap cues are assigned by midpoint, deduplicated, sorted, and repaired so adjacent SRT time ranges do not collide. GPU builds process one window at a time because the GPU backend already parallelizes inference internally.
+
+Audio decoding preserves the container timeline even when source packets are corrupt: asynchronous resampling inserts silence for missing timestamp ranges, trailing gaps are padded to the video duration, and Transcripter rejects decoded audio whose sample count differs from the video timeline by more than one second. This prevents dropped packets from shifting every later subtitle earlier.
 
 Check the exact release version, model, and acceleration backend with:
 

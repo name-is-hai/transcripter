@@ -101,8 +101,7 @@ pub fn transcribe_video(input: &Path, destination: &Path) -> Result<usize> {
     let mut srt_guard = TemporaryFile::new(srt_path.clone());
 
     eprintln!("Preparing audio from {}…", input.display());
-    decode_audio(input, &pcm_path)?;
-    let sample_count = pcm_sample_count(&pcm_path)?;
+    let sample_count = decode_audio(input, &pcm_path)?;
     if sample_count == 0 {
         bail!("the selected video contains no decodable audio samples");
     }
@@ -210,9 +209,11 @@ fn initialize_whisper_context(parameters: WhisperContextParameters<'_>) -> Resul
 }
 
 #[cfg(feature = "transcription")]
-fn decode_audio(input: &Path, destination: &Path) -> Result<()> {
+fn decode_audio(input: &Path, destination: &Path) -> Result<usize> {
+    let duration = media_duration(input)?;
+    let duration_argument = format!("{duration:.6}");
     let output = crate::media_tools::ffmpeg_command()?
-        .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-y"])
+        .args(["-nostdin", "-hide_banner", "-loglevel", "fatal", "-y"])
         .arg("-i")
         .arg(input)
         .args([
@@ -223,8 +224,10 @@ fn decode_audio(input: &Path, destination: &Path) -> Result<()> {
             "-dn",
             "-ac",
             "1",
-            "-ar",
-            "16000",
+            "-af",
+            "aresample=16000:async=1:first_pts=0,apad",
+            "-t",
+            &duration_argument,
             "-c:a",
             "pcm_f32le",
             "-f",
@@ -240,7 +243,52 @@ fn decode_audio(input: &Path, destination: &Path) -> Result<()> {
             detail.trim()
         );
     }
+
+    let sample_count = pcm_sample_count(destination)?;
+    validate_timeline_sample_count(sample_count, duration)?;
+    Ok(sample_count)
+}
+
+#[cfg(any(feature = "transcription", test))]
+fn validate_timeline_sample_count(sample_count: usize, duration: f64) -> Result<()> {
+    let expected_samples = (duration * SAMPLE_RATE as f64).round() as usize;
+    let difference = sample_count.abs_diff(expected_samples);
+    if difference > SAMPLE_RATE {
+        bail!(
+            "decoded audio timeline differs from the video by {:.3} seconds; refusing to generate misaligned subtitles",
+            difference as f64 / SAMPLE_RATE as f64
+        );
+    }
     Ok(())
+}
+
+#[cfg(feature = "transcription")]
+fn media_duration(input: &Path) -> Result<f64> {
+    let output = crate::media_tools::ffprobe_command()?
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+        ])
+        .arg(input)
+        .output()
+        .context("could not start ffprobe while reading video duration")?;
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr);
+        bail!("ffprobe could not read video duration: {}", detail.trim());
+    }
+    let text = String::from_utf8(output.stdout).context("video duration was not UTF-8")?;
+    let duration: f64 = text
+        .trim()
+        .parse()
+        .with_context(|| format!("invalid video duration: {}", text.trim()))?;
+    if !duration.is_finite() || duration <= 0.0 {
+        bail!("video duration must be a positive finite number");
+    }
+    Ok(duration)
 }
 
 #[cfg(feature = "transcription")]
@@ -586,6 +634,14 @@ impl Drop for TemporaryFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_collapsed_audio_timelines() {
+        let duration = 120.0;
+        assert!(validate_timeline_sample_count(120 * SAMPLE_RATE, duration).is_ok());
+        assert!(validate_timeline_sample_count(119 * SAMPLE_RATE, duration).is_ok());
+        assert!(validate_timeline_sample_count(100 * SAMPLE_RATE, duration).is_err());
+    }
 
     #[test]
     fn creates_overlapping_parallel_audio_chunks() {

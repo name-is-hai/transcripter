@@ -78,6 +78,7 @@ configure_flags=(
   --enable-encoder=subrip
   --enable-encoder=pcm_f32le
   --enable-filter=aresample
+  --enable-filter=apad
   --enable-muxer=pcm_f32le
   --extra-version=transcripter
 )
