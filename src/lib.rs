@@ -351,6 +351,7 @@ pub fn run_cli(cli: Cli) -> Result<()> {
             println!("Transcripter {}", env!("CARGO_PKG_VERSION"));
             println!("Model: Base English q5_1 (offline)");
             println!("Acceleration: {}", transcription::acceleration_label());
+            println!("Chunking: 120 seconds with 5-second overlap; parallel on CPU");
             println!("Output container: Matroska (.mkv)");
         }
         Command::Licenses => print!("{THIRD_PARTY_NOTICE}"),

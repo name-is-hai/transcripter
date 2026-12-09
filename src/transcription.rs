@@ -9,19 +9,28 @@ use std::path::Path;
 #[cfg(feature = "transcription")]
 use std::path::PathBuf;
 #[cfg(feature = "transcription")]
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 #[cfg(feature = "transcription")]
 use std::fs::File;
 #[cfg(feature = "transcription")]
-use std::io::{BufReader, Read as _};
+use std::io::{BufReader, Read as _, Seek as _, SeekFrom};
 #[cfg(feature = "transcription")]
-use std::sync::OnceLock;
+use std::sync::{OnceLock, mpsc};
 #[cfg(feature = "transcription")]
-use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
+use whisper_rs::{
+    DtwMode, DtwModelPreset, FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters,
+};
 
 #[cfg(feature = "transcription")]
 static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(any(feature = "transcription", test))]
+const SAMPLE_RATE: usize = 16_000;
+#[cfg(any(feature = "transcription", test))]
+const CHUNK_SECONDS: usize = 120;
+#[cfg(any(feature = "transcription", test))]
+const OVERLAP_SECONDS: usize = 5;
 
 #[cfg(feature = "bundled-transcription")]
 const MODEL_BYTES: &[u8] = include_bytes!(env!("TRANSCRIPTER_EMBEDDED_WHISPER_MODEL"));
@@ -93,60 +102,21 @@ pub fn transcribe_video(input: &Path, destination: &Path) -> Result<usize> {
 
     eprintln!("Preparing audio from {}…", input.display());
     decode_audio(input, &pcm_path)?;
-    let audio = read_pcm(&pcm_path)?;
-    if audio.is_empty() {
+    let sample_count = pcm_sample_count(&pcm_path)?;
+    if sample_count == 0 {
         bail!("the selected video contains no decodable audio samples");
-    }
-    if audio.len() > i32::MAX as usize {
-        bail!("the selected audio is too long for one transcription pass");
     }
 
     let context = whisper_context()?;
+    let chunks = build_audio_chunks(sample_count);
+    let (workers, threads_per_worker) = parallel_configuration(chunks.len());
     eprintln!(
-        "Transcribing with {}. This can take several minutes…",
+        "Transcribing {} chunks with {} using {workers} parallel worker(s), {threads_per_worker} thread(s) each…",
+        chunks.len(),
         active_acceleration_label()
     );
-    let mut state = context
-        .create_state()
-        .context("could not create Whisper transcription state")?;
-    let threads = std::thread::available_parallelism()
-        .map(usize::from)
-        .unwrap_or(4)
-        .div_ceil(2)
-        .clamp(1, 8) as i32;
-    let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 2 });
-    params.set_n_threads(threads);
-    params.set_language(Some("en"));
-    params.set_translate(false);
-    params.set_no_context(false);
-    params.set_single_segment(false);
-    params.set_print_special(false);
-    params.set_print_progress(false);
-    params.set_print_realtime(false);
-    params.set_print_timestamps(false);
-    params.set_token_timestamps(true);
-    params.set_max_len(42);
-    params.set_split_on_word(true);
-    params.set_suppress_blank(true);
-    params.set_suppress_nst(true);
-
-    state
-        .full(params, &audio)
-        .context("Whisper could not transcribe the audio")?;
-
-    let cues = state
-        .as_iter()
-        .filter_map(|segment| {
-            let text = segment.to_str_lossy().ok()?.trim().to_owned();
-            (!text.is_empty()).then(|| SubtitleCue {
-                start_centiseconds: segment.start_timestamp().max(0),
-                end_centiseconds: segment
-                    .end_timestamp()
-                    .max(segment.start_timestamp().max(0) + 1),
-                text,
-            })
-        })
-        .collect::<Vec<_>>();
+    let cues = transcribe_chunks(context, &pcm_path, &chunks, workers, threads_per_worker)?;
+    let cues = merge_cues(cues);
     if cues.is_empty() {
         bail!("Whisper did not detect any speech in the selected video");
     }
@@ -182,7 +152,7 @@ fn whisper_context() -> Result<&'static WhisperContext> {
 fn load_whisper_context() -> Result<WhisperContext> {
     whisper_rs::install_logging_hooks();
     let gpu_enabled = cfg!(any(feature = "gpu-metal", feature = "gpu-vulkan"));
-    let parameters = WhisperContextParameters::default();
+    let parameters = whisper_context_parameters();
 
     match initialize_whisper_context(parameters) {
         Ok(context) => {
@@ -201,7 +171,7 @@ fn load_whisper_context() -> Result<WhisperContext> {
                 "{} initialization failed; falling back to CPU: {gpu_error}",
                 acceleration_label()
             );
-            let mut cpu_parameters = WhisperContextParameters::default();
+            let mut cpu_parameters = whisper_context_parameters();
             cpu_parameters.use_gpu(false);
             let context = initialize_whisper_context(cpu_parameters)
                 .context("GPU and CPU model initialization both failed")?;
@@ -210,6 +180,15 @@ fn load_whisper_context() -> Result<WhisperContext> {
         }
         Err(error) => Err(error),
     }
+}
+
+#[cfg(feature = "transcription")]
+fn whisper_context_parameters() -> WhisperContextParameters<'static> {
+    let mut parameters = WhisperContextParameters::default();
+    parameters.dtw_parameters.mode = DtwMode::ModelPreset {
+        model_preset: DtwModelPreset::BaseEn,
+    };
+    parameters
 }
 
 #[cfg(feature = "transcription")]
@@ -265,20 +244,200 @@ fn decode_audio(input: &Path, destination: &Path) -> Result<()> {
 }
 
 #[cfg(feature = "transcription")]
-fn read_pcm(path: &Path) -> Result<Vec<f32>> {
+fn pcm_sample_count(path: &Path) -> Result<usize> {
     let size = fs::metadata(path)
         .with_context(|| format!("could not inspect decoded audio {}", path.display()))?
         .len();
     if size % 4 != 0 {
         bail!("decoded audio has an invalid 32-bit sample length");
     }
-    let sample_count: usize = (size / 4)
+    (size / 4)
         .try_into()
-        .context("decoded audio is too large for this platform")?;
+        .context("decoded audio is too large for this platform")
+}
+
+#[cfg(any(feature = "transcription", test))]
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+struct AudioChunk {
+    index: usize,
+    core_start: usize,
+    core_end: usize,
+    window_start: usize,
+    window_end: usize,
+    is_last: bool,
+}
+
+#[cfg(any(feature = "transcription", test))]
+fn build_audio_chunks(sample_count: usize) -> Vec<AudioChunk> {
+    let chunk_samples = CHUNK_SECONDS * SAMPLE_RATE;
+    let overlap_samples = OVERLAP_SECONDS * SAMPLE_RATE;
+    let mut chunks = Vec::new();
+    let mut core_start = 0;
+    while core_start < sample_count {
+        let core_end = (core_start + chunk_samples).min(sample_count);
+        chunks.push(AudioChunk {
+            index: chunks.len(),
+            core_start,
+            core_end,
+            window_start: core_start.saturating_sub(overlap_samples),
+            window_end: (core_end + overlap_samples).min(sample_count),
+            is_last: core_end == sample_count,
+        });
+        core_start = core_end;
+    }
+    chunks
+}
+
+#[cfg(feature = "transcription")]
+fn parallel_configuration(chunk_count: usize) -> (usize, i32) {
+    let available = std::thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(4);
+    let gpu_active = active_acceleration_label().contains("GPU");
+    let workers = if gpu_active {
+        1
+    } else {
+        (available / 4).clamp(1, 4)
+    }
+    .min(chunk_count.max(1));
+    let threads = (available / workers).clamp(1, 8) as i32;
+    (workers, threads)
+}
+
+#[cfg(feature = "transcription")]
+fn transcribe_chunks(
+    context: &WhisperContext,
+    pcm_path: &Path,
+    chunks: &[AudioChunk],
+    workers: usize,
+    threads_per_worker: i32,
+) -> Result<Vec<SubtitleCue>> {
+    let next = AtomicUsize::new(0);
+    let (sender, receiver) = mpsc::channel();
+    let mut ordered = Vec::with_capacity(chunks.len());
+    ordered.resize_with(chunks.len(), || None);
+
+    std::thread::scope(|scope| -> Result<()> {
+        for _ in 0..workers {
+            let sender = sender.clone();
+            let next = &next;
+            scope.spawn(move || {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(chunk) = chunks.get(index).copied() else {
+                        break;
+                    };
+                    let result = transcribe_chunk(context, pcm_path, chunk, threads_per_worker)
+                        .map_err(|error| format!("{error:#}"));
+                    if sender.send((index, result)).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        drop(sender);
+
+        for completed in 1..=chunks.len() {
+            let (index, result) = receiver
+                .recv()
+                .context("parallel transcription worker stopped unexpectedly")?;
+            ordered[index] = Some(result);
+            eprintln!("Finished transcription chunk {completed}/{}", chunks.len());
+        }
+        Ok(())
+    })?;
+
+    let mut cues = Vec::new();
+    for (index, result) in ordered.into_iter().enumerate() {
+        match result.context("transcription worker returned no result")? {
+            Ok(mut chunk_cues) => cues.append(&mut chunk_cues),
+            Err(error) => bail!("transcription chunk {} failed: {error}", index + 1),
+        }
+    }
+    Ok(cues)
+}
+
+#[cfg(feature = "transcription")]
+fn transcribe_chunk(
+    context: &WhisperContext,
+    pcm_path: &Path,
+    chunk: AudioChunk,
+    threads: i32,
+) -> Result<Vec<SubtitleCue>> {
+    let audio = read_pcm_range(pcm_path, chunk.window_start, chunk.window_end)?;
+    if audio.len() > i32::MAX as usize {
+        bail!("audio chunk {} is too large", chunk.index + 1);
+    }
+
+    let mut state = context
+        .create_state()
+        .context("could not create Whisper transcription state")?;
+    let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 2 });
+    params.set_n_threads(threads);
+    params.set_language(Some("en"));
+    params.set_translate(false);
+    params.set_no_context(false);
+    params.set_single_segment(false);
+    params.set_print_special(false);
+    params.set_print_progress(false);
+    params.set_print_realtime(false);
+    params.set_print_timestamps(false);
+    params.set_token_timestamps(true);
+    params.set_max_len(42);
+    params.set_split_on_word(true);
+    params.set_suppress_blank(true);
+    params.set_suppress_nst(true);
+    state
+        .full(params, &audio)
+        .with_context(|| format!("Whisper could not transcribe chunk {}", chunk.index + 1))?;
+
+    let offset = samples_to_centiseconds(chunk.window_start);
+    let window_end = samples_to_centiseconds(chunk.window_end);
+    let core_start = samples_to_centiseconds(chunk.core_start);
+    let core_end = samples_to_centiseconds(chunk.core_end);
+    Ok(state
+        .as_iter()
+        .filter_map(|segment| {
+            let text = segment.to_str_lossy().ok()?.trim().to_owned();
+            if text.is_empty() {
+                return None;
+            }
+            let start = (offset + segment.start_timestamp().max(0)).min(window_end);
+            let end = (offset + segment.end_timestamp().max(0))
+                .max(start + 1)
+                .min(window_end);
+            if end <= start {
+                return None;
+            }
+            let midpoint = start + (end - start) / 2;
+            let belongs_to_core = midpoint >= core_start
+                && (midpoint < core_end || (chunk.is_last && midpoint <= core_end));
+            belongs_to_core.then_some(SubtitleCue {
+                start_centiseconds: start,
+                end_centiseconds: end,
+                text,
+            })
+        })
+        .collect())
+}
+
+#[cfg(feature = "transcription")]
+fn read_pcm_range(path: &Path, start_sample: usize, end_sample: usize) -> Result<Vec<f32>> {
+    if end_sample < start_sample {
+        bail!("invalid decoded audio range");
+    }
+    let sample_count = end_sample - start_sample;
+    let byte_offset = u64::try_from(start_sample)
+        .ok()
+        .and_then(|start| start.checked_mul(4))
+        .context("decoded audio offset is too large")?;
     let mut samples = Vec::with_capacity(sample_count);
     let mut reader = BufReader::new(
         File::open(path).with_context(|| format!("could not open {}", path.display()))?,
     );
+    reader
+        .seek(SeekFrom::Start(byte_offset))
+        .with_context(|| format!("could not seek {}", path.display()))?;
     let mut bytes = [0_u8; 64 * 1024];
     let mut remaining = sample_count;
     while remaining > 0 {
@@ -295,6 +454,45 @@ fn read_pcm(path: &Path) -> Result<Vec<f32>> {
         remaining -= samples_to_read;
     }
     Ok(samples)
+}
+
+#[cfg(any(feature = "transcription", test))]
+fn samples_to_centiseconds(samples: usize) -> i64 {
+    let centiseconds = (samples as u128).saturating_mul(100) / SAMPLE_RATE as u128;
+    centiseconds.min(i64::MAX as u128) as i64
+}
+
+#[cfg(any(feature = "transcription", test))]
+fn merge_cues(mut cues: Vec<SubtitleCue>) -> Vec<SubtitleCue> {
+    cues.sort_by_key(|cue| (cue.start_centiseconds, cue.end_centiseconds));
+    let mut merged: Vec<SubtitleCue> = Vec::with_capacity(cues.len());
+    for mut cue in cues {
+        let cue_text = cue.text.trim();
+        if cue_text.is_empty() {
+            continue;
+        }
+        cue.text = cue_text.to_owned();
+        if let Some(previous) = merged.last_mut() {
+            if previous.text.eq_ignore_ascii_case(&cue.text)
+                && cue.start_centiseconds <= previous.end_centiseconds + 100
+            {
+                previous.end_centiseconds = previous.end_centiseconds.max(cue.end_centiseconds);
+                continue;
+            }
+            if cue.start_centiseconds < previous.end_centiseconds {
+                let boundary = cue.start_centiseconds
+                    + (previous.end_centiseconds - cue.start_centiseconds) / 2;
+                if boundary > previous.start_centiseconds {
+                    previous.end_centiseconds = boundary;
+                }
+                cue.start_centiseconds = previous.end_centiseconds;
+            }
+        }
+        if cue.end_centiseconds > cue.start_centiseconds {
+            merged.push(cue);
+        }
+    }
+    merged
 }
 
 #[cfg(any(feature = "transcription", test))]
@@ -388,6 +586,46 @@ impl Drop for TemporaryFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn creates_overlapping_parallel_audio_chunks() {
+        let chunks = build_audio_chunks(250 * SAMPLE_RATE);
+        assert_eq!(chunks.len(), 3);
+        assert_eq!(chunks[0].core_start, 0);
+        assert_eq!(chunks[0].core_end, 120 * SAMPLE_RATE);
+        assert_eq!(chunks[0].window_end, 125 * SAMPLE_RATE);
+        assert_eq!(chunks[1].window_start, 115 * SAMPLE_RATE);
+        assert_eq!(chunks[1].core_end, 240 * SAMPLE_RATE);
+        assert_eq!(chunks[2].window_start, 235 * SAMPLE_RATE);
+        assert_eq!(chunks[2].window_end, 250 * SAMPLE_RATE);
+        assert!(chunks[2].is_last);
+        assert_eq!(samples_to_centiseconds(5 * SAMPLE_RATE), 500);
+    }
+
+    #[test]
+    fn merges_duplicate_and_overlapping_boundary_cues() {
+        let cues = merge_cues(vec![
+            SubtitleCue {
+                start_centiseconds: 1_000,
+                end_centiseconds: 1_300,
+                text: "Same boundary words".to_owned(),
+            },
+            SubtitleCue {
+                start_centiseconds: 1_150,
+                end_centiseconds: 1_400,
+                text: "same boundary words".to_owned(),
+            },
+            SubtitleCue {
+                start_centiseconds: 1_350,
+                end_centiseconds: 1_600,
+                text: "Next sentence".to_owned(),
+            },
+        ]);
+        assert_eq!(cues.len(), 2);
+        assert_eq!(cues[0].start_centiseconds, 1_000);
+        assert!(cues[0].end_centiseconds <= cues[1].start_centiseconds);
+        assert_eq!(cues[1].text, "Next sentence");
+    }
 
     #[test]
     fn formats_srt_timestamps() {
